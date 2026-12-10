@@ -76,16 +76,36 @@ else
   tar xzf $CACHE_FILE -C $VENDOR_DIR
 fi
 
-echo "-----> Writing policy file"
-mkdir -p $INSTALL_DIR/etc/ImageMagick
-cat > $INSTALL_DIR/policy.xml <<EOF
+# ImageMagick reads policy.xml from MAGICK_CONFIGURE_PATH, which the profile
+# script below points at etc/ImageMagick-7. A policy written anywhere else is
+# silently ignored.
+POLICY_DIR="$INSTALL_DIR/etc/ImageMagick-7"
+
+echo "-----> Writing policy file to $POLICY_DIR"
+mkdir -p $POLICY_DIR
+cat > $POLICY_DIR/policy.xml <<EOF
 <policymap>
-  <policy domain="coder" rights="none" pattern="EPHEMERAL" />
-  <policy domain="coder" rights="none" pattern="HTTPS" />
-  <policy domain="coder" rights="none" pattern="MVG" />
-  <policy domain="coder" rights="none" pattern="MSL" />
+  <policy domain="coder" rights="none" pattern="{MVG,MSL,MSVG,TEXT,EPHEMERAL}" />
+  <policy domain="coder" rights="none" pattern="{URL,HTTP,HTTPS,FTP}" />
+  <policy domain="coder" rights="none" pattern="{PS,PS2,PS3,EPS,EPSF,EPSI,EPI,EPT,PDF,PDFA,EPDF,XPS,AI}" />
 </policymap>
 EOF
+
+echo "-----> Verifying the policy is enforced"
+VERIFY_TMP=$(mktemp -d)
+printf 'viewbox 0 0 1 1\n' > $VERIFY_TMP/probe.mvg
+magick_with_policy() {
+  LD_LIBRARY_PATH="$INSTALL_DIR/lib:$LD_LIBRARY_PATH" MAGICK_CONFIGURE_PATH="$POLICY_DIR" "$INSTALL_DIR/bin/magick" "$@"
+}
+if magick_with_policy identify "mvg:$VERIFY_TMP/probe.mvg" >/dev/null 2>&1; then
+  echo "Error: ImageMagick policy is not enforced (MVG was readable)" | indent
+  exit 1
+fi
+if ! magick_with_policy xc:white -format "%w" info: >/dev/null 2>&1; then
+  echo "Error: ImageMagick policy blocks formats the app needs (xc:/info:)" | indent
+  exit 1
+fi
+rm -rf $VERIFY_TMP
 
 echo "-----> Writing config file"
 cat > $INSTALL_DIR/magic.xml <<EOF
